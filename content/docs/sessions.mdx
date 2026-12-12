@@ -1,7 +1,7 @@
 ---
 title: Sessions talking to each other
 description: "How the agent of one session finds the organization's other sessions, writes to them and, rarely, asks to start one."
-status: partial
+status: available
 ---
 
 An agent that runs in an Ostrom session gets a built-in MCP server (a tool server the agent starts itself), named
@@ -9,8 +9,9 @@ An agent that runs in an Ostrom session gets a built-in MCP server (a tool serve
 organization, writes to them, sees its owner's devices and, rarely, asks to start a session on one of them. Each tool
 is a thin layer over a server route, described first; the tools come after, then how they reach an agent.
 
-Where an agent gets them today: cloud sessions and the sessions of your own terminal (`ostrom run claude` and
-`ostrom run codex`). Remote sessions do not get them yet, see [Coming soon](#coming-soon).
+An agent gets them in cloud sessions, in [remote sessions](/docs/remote-sessions) (the ones `ostrom remote start`
+hosts) and in the sessions of your own terminal (`ostrom run claude` and `ostrom run codex`), with Claude Code and
+Codex.
 
 ## The organization's directory
 
@@ -124,6 +125,8 @@ the tools with the feature `sessions.mcp.v1`.
 
 - **Cloud sessions.** The tool process calls the server directly with the session's agent token, which the server
   binds to the cloud session (`runners.cloud.agent.v1`).
+- **Remote sessions.** The host mounts the tools as in a cloud session, with the agent token of its launch, which the
+  server binds to the remote session, beside the organization's own MCP servers through the host's relay.
 - **Your own terminal.** `ostrom run claude` and `ostrom run codex` open a local session for the launch (feature
   `runners.cloud.local.v1`). The tool process reaches the server only through the launch's local relay, on `127.0.0.1`
   and with a capability of that launch alone. The agent token never enters the agent's environment.
@@ -153,8 +156,3 @@ the server does not wake a local session: its launch is the session. The run rea
   agent to call it when it finishes a step and before it ends its turn.
 - **A run that ended.** A message sent meanwhile stays queued and is never read by another launch. The sender is not
   told: `202` means queued, as for any session.
-
-## Coming soon
-
-- The session tools in remote sessions (the ones `ostrom remote start` hosts, see
-  [remote sessions](/docs/remote-sessions)). A remote host does not connect `ostrom-sessions` to its agent yet.
