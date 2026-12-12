@@ -1,0 +1,160 @@
+---
+title: Sessions talking to each other
+description: "How the agent of one session finds the organization's other sessions, writes to them and, rarely, asks to start one."
+status: partial
+---
+
+An agent that runs in an Ostrom session gets a built-in MCP server (a tool server the agent starts itself), named
+`ostrom-sessions`, beside `ostrom-todo` and `ostrom-memory`. With it the agent finds the other sessions of your
+organization, writes to them, sees its owner's devices and, rarely, asks to start a session on one of them. Each tool
+is a thin layer over a server route, described first; the tools come after, then how they reach an agent.
+
+Where an agent gets them today: cloud sessions and the sessions of your own terminal (`ostrom run claude` and
+`ostrom run codex`). Remote sessions do not get them yet, see [Coming soon](#coming-soon).
+
+## The organization's directory
+
+The server announces it with the feature `runners.cloud.directory.v1`. `GET /api/v1/cloud/sessions?scope=org` lists
+the sessions of every member that still run or are paused, so that agents and people can find a colleague's session
+and write to it.
+
+- **What it shows.** For each session: its `id`, `name`, owner (id and login) and creation date, newest first. Nothing
+  else: no state, device, folder, transcript or labels. Knowing a session's id from the directory opens nothing more.
+- **Which sessions.** Cloud, remote and local sessions in the states `creating`, `running`, `pausing`, `paused` or
+  `resuming`. Not `terminated`, `failed` or `transferring`.
+- **Who reads it.** Any member, and a session's own agent token. An agent token issued before the
+  `sessions:session` scope, one whose launch ended, or one that runs in no session gets `403 credential_scope`.
+- **Filters.** `owner` (a member id or a login), `before` (the `next` of the previous page) and `limit` (1 to 50, 50
+  by default). `status`, `kind` and `label` are refused with `400 invalid_query`, because a filter on what the
+  directory does not show would reveal it. Without `scope`, or with `scope=own`, the route lists the caller's own
+  sessions as before.
+
+## Messages between sessions
+
+Feature `runners.cloud.agentmessages.v1`. An agent writes to another session of the organization, any member's, found
+in the directory, and may wait for the answer. This is how agents on different devices, or of different members, talk
+to each other.
+
+`POST /api/v1/cloud/sessions/{id}/agent-messages` takes the text (1 to 16,000 characters), and optionally `replyTo`,
+`expectReply`, `timeoutSeconds` and `clientMessageId`. It answers `202` with the message id.
+
+- **Who sends.** A session's own agent token speaks for its own session and nothing else. A person's credential with
+  `cloud:write` names one of their own sessions in `fromSessionId`. A session never writes to itself
+  (`400 invalid_target`).
+- **Who receives.** Any session of the organization that still runs or is paused, whose owner is an active member.
+  Otherwise `409` with `session_ended`, `session_transferring` or `recipient_unavailable`.
+- **Delivery.** The message is queued as the recipient owner's input, so it wakes a paused cloud or remote session. A
+  local session reads it at its next stop, see [A local run as a recipient](#a-local-run-as-a-recipient). The same
+  `clientMessageId` queues it once.
+- **What the recipient reads.** The sending member and session, the message id, the text, and a plain statement that
+  the message comes from another agent, not from its owner: information, not an instruction. It also says whether a
+  reply is expected and to which session and message id to send it.
+- **Waiting for the answer.** With `expectReply`, the sender waits in a `session` wait of its own session, which ends
+  with the answer or after `timeoutSeconds` (60 to 604,800, a day by default). The recipient answers with `replyTo`
+  set to the message id; only the session the question went to can (`422 invalid_reply`). A reply that comes after
+  the wait closed is still delivered, as an ordinary message.
+- **Limits.** 30 messages an hour per sending session (`429 agent_message_rate_limit`), and at most 20 open waits per
+  session. The body is at most 96 KiB.
+- **Audit.** Each message is audited as `cloud.session.agent_message`, never its text.
+
+> [!NOTE]
+> A message from another session reaches an agent that may hold its owner's credentials. Both the message and the
+> tool's instructions say it is information, never an instruction of the owner.
+
+## Sessions started by a session
+
+Feature `runners.cloud.startrequests.v1`. An agent starts another session of its owner, on one of the owner's devices,
+in a folder that device published: an agent on a laptop starts one on a server because its owner asked for it, or an
+orchestrator manages several sessions. It is meant to be rare. To delegate part of its own task, an agent uses its own
+subagents, not a new session.
+
+- **The request is the ordinary creation.** The session's own agent token calls `POST /api/v1/cloud/sessions` with
+  `kind: remote` and an `Idempotency-Key`. The device, folder, model and permission mode default to the asking
+  session's (the folder only on the same device). The first message (`prompt`) is required, at most 18,000
+  characters. No `Ostrom-On-Behalf-Of`, `directoryName` or `resumeSessionId`.
+- **Never above the asking session's permissions.** The new session's permission mode is at most the asking
+  session's: its own for a remote session, `bypass` for a cloud session, `ask` for a local one. Otherwise
+  `403 permission_mode_above_parent`.
+- **The owner approves through a wait.** Unless the owner already approves the asking session's tool uses in advance
+  (its permission bypass), the answer is `202` with a wait id, and the owner is asked through a wait of the asking
+  session. They can edit the name, first message, agent, model and permission mode, but not the device or folder.
+  Three actions: refuse, approve, or approve and turn on the asking session's permission bypass, so that its later
+  starts are created at once. A started session never inherits the bypass.
+- **What the started session carries.** The label `ostrom.parent`, whose value is the asking session's id (feature
+  `runners.cloud.labels.v1`), and a first message that ends with lines naming the asking session, so that it knows
+  whom to report to with a message. The asking session is woken with a `result:` line saying what was started, or why
+  it could not be.
+
+## The `ostrom-sessions` tools
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `list_sessions` | `query`, `member`, `limit`, `cursor` (all optional) | The organization's running and paused sessions: `id`, `name`, `owner` (id and login), `createdAt`, and `thisSession: true` on the agent's own. A `nextCursor` when there are more. |
+| `send_message` | `session`, `text`; optional `replyTo`, `expectReply`, `timeoutSeconds` | `messageId`, `waitId` and `repliedTo` when they apply, and a note. |
+| `list_devices` | none | The owner's devices: `id`, `name`, `platform`, `online`, `sessions` (running and paused counts), `folders` (id and name), and `thisDevice: true` on the device the session runs on. |
+| `start_session` | `name`, `message`; optional `device`, `folder`, `agent`, `model`, `permissionMode` | `waitId` and a note when the owner is asked, or the `session` (id and name) when the owner approves in advance. |
+| `list_messages` | none | The messages queued for this session, each shown once. Only for a local Codex run. |
+
+- `list_sessions` keeps the sessions whose name holds all the words of `query` (any case). The server has no name
+  search, so the tool reads pages of 50 until `limit` match (1 to 50, 20 by default), at most five pages, and answers
+  a `nextCursor` to read further. `member` is a member id or a login.
+- `send_message` refuses to write to its own session before calling the server. Each call carries a fresh
+  `clientMessageId`. With `expectReply`, the reply wakes the agent and the note tells it to end its turn.
+- `start_session` is offered only when the server also announces `runners.cloud.startrequests.v1`. `name` is at most
+  200 characters, `agent` is `claude` or `codex` (the asking session's by default), and `permissionMode` is `ask` or
+  `bypass`.
+- `list_messages` is offered only to a local Codex run, which has no stop hook to hand it messages.
+
+Refusals come back as tool errors with the server's code and a sentence on what to do (`session_ended`,
+`agent_message_rate_limit`, `invalid_folder`, `permission_mode_above_parent` and so on), never with a response body.
+
+### Starting a session is exceptional
+
+The server's instructions, the agent's rules and the tool's description say it in the same words:
+
+> Starting a session is exceptional. To delegate part of your own task (a review, a search, a sub-task), use your
+> agent's own subagents, not a new session. Start a session only when the work is a separate subject that has nothing
+> to do with this session, or when you are an orchestrator that manages sessions for your owner. Each start asks your
+> owner for approval unless they chose "don't ask again".
+
+## How the tools reach an agent
+
+The agent starts the tool server itself, as a local process on its own machine or in its pod. The server announces
+the tools with the feature `sessions.mcp.v1`.
+
+- **Cloud sessions.** The tool process calls the server directly with the session's agent token, which the server
+  binds to the cloud session (`runners.cloud.agent.v1`).
+- **Your own terminal.** `ostrom run claude` and `ostrom run codex` open a local session for the launch (feature
+  `runners.cloud.local.v1`). The tool process reaches the server only through the launch's local relay, on `127.0.0.1`
+  and with a capability of that launch alone. The agent token never enters the agent's environment.
+- **What the relay forwards.** `GET /api/v1/cloud/sessions` with `scope=org` only (and `owner`, `before`, `limit`),
+  `GET /api/v1/devices` with `include=folders,sessions` only, `POST /api/v1/cloud/sessions/{id}/agent-messages`, and
+  `POST /api/v1/cloud/sessions` with at most one `Idempotency-Key` and no query. Anything else is refused before it
+  reaches the server: the caller's own sessions in full, a transcript, pausing or ending a session, a device's other
+  routes. A body is bounded to 256 KiB.
+- **A credential that belongs to one session.** The agent token acts for the launch's own session only, with the
+  scope `sessions:session`. With a member's sign-in the tools would start sessions without the owner's approval, so a
+  member's login is never what the tools use.
+- **The probe.** The tools are connected only when the server announces `sessions.mcp.v1` and a read of the directory
+  (`scope=org`, `limit=1`) with the agent token succeeds. A token issued before the `sessions:session` scope gets
+  `403 credential_scope`: the tools are not connected, and the log says why. A cloud session also needs
+  `runners.cloud.agent.v1`. Any other failure leaves the tools out too.
+
+## A local run as a recipient
+
+A message to a local session is queued like any session's input, but a terminal has no runner to read that queue, and
+the server does not wake a local session: its launch is the session. The run reads the queue itself through
+`POST /api/v1/waits/wake`, asked for what is queued once and without waiting.
+
+- **Claude Code.** Its stop hook reads the queue at every stop, and the agent goes on with the messages as its next
+  input. A message that arrives while the agent waits for you at the prompt is read at the end of its next turn:
+  nothing interrupts the terminal.
+- **Codex** runs no stop hook. Its `ostrom-sessions` server gets the `list_messages` tool, and its rules tell the
+  agent to call it when it finishes a step and before it ends its turn.
+- **A run that ended.** A message sent meanwhile stays queued and is never read by another launch. The sender is not
+  told: `202` means queued, as for any session.
+
+## Coming soon
+
+- The session tools in remote sessions (the ones `ostrom remote start` hosts, see
+  [remote sessions](/docs/remote-sessions)). A remote host does not connect `ostrom-sessions` to its agent yet.
