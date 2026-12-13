@@ -1,3 +1,8 @@
 # Dependencies whose install scripts may run. core-js (via posthog-js) only prints a message: denied.
 allowBuilds:
   core-js: false
+
+# posthog-js pins dompurify below 3.5.0, which has GHSA-hrxw-jjj6-2g2j (high): the fixed line is forced until
+# posthog-js moves to it, then this override goes.
+overrides:
+  dompurify: 3.5.1
