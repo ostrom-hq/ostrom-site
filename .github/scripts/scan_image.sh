@@ -15,6 +15,9 @@ TRIVY='aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6f
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/scan.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/cache"
+# Dated exceptions (.trivyignore.yaml at the repository root): each expires, so a fix the base image never ships turns
+# the scan red again.
+cp "$(dirname "$0")/../../.trivyignore.yaml" "$work/trivyignore.yaml"
 # As the calling user, so every file Trivy writes in $work can be removed on exit; its vulnerability database is
 # downloaded once per run into $work/cache, then reused by a retry.
 docker_args=(--rm --user "$(id -u):$(id -g)" --volume "$work:/scan" --env TRIVY_CACHE_DIR=/scan/cache)
@@ -39,7 +42,8 @@ esac
 for attempt in 1 2 3; do
   status=0
   docker run "${docker_args[@]}" "$TRIVY" image --quiet "${target[@]}" \
-    --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed --exit-code 2 || status=$?
+    --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /scan/trivyignore.yaml \
+    --exit-code 2 || status=$?
   case "$status" in
     0) exit 0 ;;
     2)

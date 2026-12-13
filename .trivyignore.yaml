@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Vulnerabilities the image scan (.github/scripts/scan_image.sh) lets through, each until a date. Only for a fix the
+# base image does not ship yet: every entry expires, so the scan turns red again if the image still lacks it.
+#
+# nginx 1.30.6-r1 of nginxinc/nginx-unprivileged:1.30-alpine (fixed in 1.30.7-r0, not in the image on 2026-12-13, and
+# `apk upgrade` in the Dockerfile cannot reach it). Accepted by Nathan on 2026-12-13 until the image is rebuilt.
+vulnerabilities:
+  - id: CVE-2026-113425
+    expired_at: 2026-12-27
+    statement: nginx 1.30.7-r0 not yet in nginx-unprivileged:1.30-alpine
+  - id: CVE-2026-118899
+    expired_at: 2026-12-27
+    statement: nginx 1.30.7-r0 not yet in nginx-unprivileged:1.30-alpine
+  - id: CVE-2026-121810
+    expired_at: 2026-12-27
+    statement: nginx 1.30.7-r0 not yet in nginx-unprivileged:1.30-alpine
+  - id: CVE-2026-123007
+    expired_at: 2026-12-27
+    statement: nginx 1.30.7-r0 not yet in nginx-unprivileged:1.30-alpine
+  - id: CVE-2026-123633
+    expired_at: 2026-12-27
+    statement: nginx 1.30.7-r0 not yet in nginx-unprivileged:1.30-alpine
+  - id: CVE-2026-123634
+    expired_at: 2026-12-27
+    statement: nginx 1.30.7-r0 not yet in nginx-unprivileged:1.30-alpine
