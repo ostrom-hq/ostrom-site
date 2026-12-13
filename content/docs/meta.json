@@ -15,6 +15,7 @@
     "---Cloud---",
     "cloud-sessions",
     "remote-sessions",
+    "sessions",
     "automations",
     "artifacts",
     "inference",
